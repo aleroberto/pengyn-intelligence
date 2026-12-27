@@ -1,319 +1,118 @@
 # Pengyn Intelligence
 
-Plataforma de inteligência operacional voltada à identificação de divergências, perdas e oportunidades a partir da análise de dados de diferentes fontes.
+MVP de conciliação de vendas e recebimentos a partir de arquivos CSV. A aplicação compara valores esperados com valores efetivamente recebidos, classifica divergências e apresenta um resumo pela linha de comando.
 
-O projeto está sendo desenvolvido de forma incremental. A implementação atual concentra-se em um primeiro MVP de **conciliação de vendas e recebimentos**, utilizando arquivos CSV estruturados.
+> **Status:** MVP local funcional em evolução. O escopo implementado é a conciliação por CSV; integrações bancárias, dashboards, persistência histórica, IA, RAG e agentes permanecem no roadmap.
 
-> **Encontre o que não fecha, entenda o que está acontecendo e descubra onde melhorar.**
+## Problema tratado
 
-## MVP atual
+Informações de vendas e recebimentos podem estar em arquivos ou sistemas diferentes. A conciliação procura responder:
 
-A versão atual implementa uma rotina de conciliação entre dois conjuntos de dados:
+- Quais vendas têm recebimento correspondente?
+- Quais vendas ainda não aparecem nos recebimentos?
+- Quais recebimentos não possuem venda correspondente?
+- Quais valores divergem?
+- Qual é o valor financeiro agregado das divergências?
 
-* **Vendas** — valores esperados a receber;
-* **Recebimentos** — valores efetivamente recebidos.
+## Fluxo implementado
 
-Os registros são relacionados por meio do campo `external_id`.
-
-A aplicação identifica:
-
-* vendas conciliadas corretamente;
-* vendas sem recebimento;
-* recebimentos sem venda correspondente;
-* divergências de valores;
-* valor total das divergências encontradas.
-
-O resultado é apresentado por meio de uma interface de linha de comando (CLI).
-
-## Fluxo atual
-
-```text
-             vendas.csv
-                 │
-                 ▼
-        ┌─────────────────┐
-        │   Carregamento  │
-        │   e validação   │
-        └────────┬────────┘
-                 │
-                 │
-                 ▼
-        ┌─────────────────┐
-        │   Conciliação   │◄──── recebimentos.csv
-        │  por external_id│
-        └────────┬────────┘
-                 │
-                 ▼
-        ┌─────────────────┐
-        │ Classificação   │
-        │ das divergências│
-        └────────┬────────┘
-                 │
-                 ▼
-        ┌─────────────────┐
-        │    Resumo da    │
-        │    conciliação  │
-        └─────────────────┘
+```mermaid
+flowchart LR
+    A[vendas.csv] --> C[Leitura e validação]
+    B[recebimentos.csv] --> C
+    C --> D[Normalização de IDs e valores]
+    D --> E[Conciliação por external_id]
+    E --> F[Classificação]
+    F --> G[Resumo na CLI]
 ```
 
-## Regras de conciliação
+## Formato de entrada
 
-Para cada `external_id`, a aplicação compara os valores encontrados nas duas fontes.
+Vendas:
 
-### Venda e recebimento com mesmo valor
-
-O registro é considerado **conciliado**.
-
-### Venda sem recebimento
-
-O registro é identificado como:
-
-```text
-sales_without_receipt
+```csv
+external_id,expected_net
+PED-1001,100.00
+PED-1002,250.00
 ```
 
-### Recebimento sem venda correspondente
+Recebimentos:
 
-O registro é identificado como:
-
-```text
-receipts_without_sale
+```csv
+external_id,amount
+PED-1001,100.00
+PED-1002,240.00
 ```
 
-### Venda e recebimento com valores diferentes
+Os valores são convertidos para centavos usando `Decimal`, evitando comparação monetária baseada em ponto flutuante.
 
-O registro é classificado como:
+## Regras atuais
 
-```text
-amount_mismatch
-```
+| Situação | Classificação |
+|---|---|
+| Venda e recebimento com o mesmo valor | Conciliado |
+| Venda sem recebimento | `sales_without_receipt` |
+| Recebimento sem venda | `receipts_without_sale` |
+| Venda e recebimento com valores diferentes | `amount_mismatch` |
 
-A diferença absoluta também é acumulada no total da divergência.
+**IDs duplicados:** a política atual considera a última ocorrência do ID no arquivo. A quantidade de duplicidades é exibida no resumo para que a substituição não aconteça silenciosamente.
 
-Os valores monetários são tratados em centavos utilizando `Decimal`, evitando problemas de precisão associados ao uso direto de números de ponto flutuante.
+**IDs vazios:** linhas sem `external_id` são ignoradas. Valores monetários ausentes, inválidos ou não finitos interrompem a conciliação com indicação do arquivo e da linha. Colunas adicionais são ignoradas.
 
-## Exemplo
+O valor total das divergências soma a diferença absoluta dos pares divergentes e o valor integral das vendas ou recebimentos sem correspondência. É um indicador de exposição identificada, não uma estimativa de perda contábil confirmada.
 
-Considerando:
+## Executar localmente
 
-```text
-Vendas
-external_id    expected_net
-1001           100.00
-1002           250.00
-1003           300.00
-
-Recebimentos
-external_id    amount
-1001           100.00
-1002           240.00
-1004           150.00
-```
-
-A conciliação identifica:
-
-```text
-1 venda conciliada
-1 divergência de valor
-1 venda sem recebimento
-1 recebimento sem venda
-```
-
-A divergência financeira total neste exemplo é de **R$ 460,00**.
-
-Além da quantidade de ocorrências, a aplicação calcula o valor financeiro total das divergências.
-
-## Saída da aplicação
-
-A aplicação pode ser executada através da CLI:
+Requer Python 3.12 ou superior.
 
 ```bash
-python -m pengyn_intelligence reconcile vendas.csv recebimentos.csv
+git clone https://github.com/aleroberto/pengyn-intelligence.git
+cd pengyn-intelligence
+
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Linux/macOS: source .venv/bin/activate
+
+pip install -e ".[dev]"
+python -m pengyn_intelligence reconcile tests/fixtures/vendas.csv tests/fixtures/recebimentos.csv
 ```
 
-O resultado apresenta um resumo semelhante a:
+## Saída
 
-```text
-Total sales: 4
-Total receipts: 4
-Matched sales: 2
-Receipts without sale: 1
-Sales without receipt: 1
-Amount mismatches: 1
-Total divergence: R$ 60.00
-```
+O resumo informa totais de vendas e recebimentos, quantidade conciliada, itens sem correspondência, divergências de valor, IDs duplicados em cada fonte e valor agregado das divergências.
 
-## Estrutura do projeto
-
-```text
-pengyn-intelligence/
-│
-├── docs/
-│   └── product/
-│       └── vision.md
-│
-├── src/
-│   └── pengyn_intelligence/
-│       ├── __init__.py
-│       ├── __main__.py
-│       ├── cli.py
-│       └── reconcile.py
-│
-├── tests/
-│   ├── fixtures/
-│   │   ├── recebimentos.csv
-│   │   └── vendas.csv
-│   │
-│   ├── test_cli.py
-│   └── test_reconcile.py
-│
-├── .gitignore
-├── pyproject.toml
-└── README.md
-```
+Para entradas inválidas, a CLI retorna código de saída `2` e escreve uma mensagem diagnóstica em stderr.
 
 ## Testes
-
-O projeto possui testes automatizados cobrindo tanto a lógica de conciliação quanto a interface de linha de comando.
-
-Entre os cenários testados estão:
-
-* conciliação perfeita;
-* venda sem recebimento;
-* recebimento sem venda;
-* divergência de valores;
-* IDs duplicados;
-* arquivos sem registros;
-* colunas adicionais;
-* espaços em `external_id`;
-* valores zerados;
-* IDs vazios;
-* arquivos inexistentes;
-* execução da CLI.
-
-Para executar:
 
 ```bash
 python -m pytest
 ```
 
-A suíte possui atualmente **15 testes automatizados**, todos passando.
+A suíte cobre conciliação, valores monetários, duplicidades, IDs vazios, arquivos sem registros, fixtures e comportamento da CLI.
 
-## Tecnologias
-
-* Python 3.12+
-* pytest
-* argparse
-* Decimal
-* CSV
-* setuptools
-
-O projeto utiliza a estrutura `src/` e configuração baseada em `pyproject.toml`.
-
-## Organização do código
-
-A implementação mantém a lógica de negócio separada da interface de execução.
-
-### `reconcile.py`
-
-Contém a lógica principal de conciliação:
-
-* leitura dos arquivos;
-* validação dos cabeçalhos;
-* tratamento dos valores monetários;
-* comparação dos registros;
-* classificação das divergências;
-* geração do resumo.
-
-### `cli.py`
-
-Responsável pela interface de linha de comando:
+## Estrutura
 
 ```text
-python -m pengyn_intelligence reconcile <vendas> <recebimentos>
+.
+├── docs/product/vision.md
+├── src/pengyn_intelligence/
+│   ├── cli.py
+│   └── reconcile.py
+├── tests/
+│   ├── fixtures/
+│   ├── test_cli.py
+│   └── test_reconcile.py
+├── .gitignore
+└── pyproject.toml
 ```
 
-### `tests/`
+## Próximas evoluções
 
-Contém testes unitários e de integração da CLI, além de arquivos utilizados como fixtures.
+1. Definir regras de negócio para estornos, chargebacks, taxas e conciliação parcial.
+2. Gerar arquivo detalhado de ocorrências, além do resumo agregado.
+3. Persistir histórico de execuções e permitir comparação entre períodos.
+4. Adicionar contratos de dados e validações por origem.
+5. Criar uma interface de investigação somente depois de estabilizar o modelo de ocorrências.
 
-## Documentação do produto
-
-A visão do produto está disponível em:
-
-```text
-docs/product/vision.md
-```
-
-Esse documento descreve a visão de longo prazo do Pengyn Intelligence, incluindo possíveis evoluções para:
-
-* Data Quality;
-* observabilidade;
-* analytics;
-* inteligência artificial;
-* RAG;
-* agentes especializados.
-
-Essas capacidades fazem parte do **roadmap do produto** e não estão representadas como funcionalidades já implementadas neste MVP.
-
-## Roadmap
-
-A evolução planejada parte da conciliação básica para uma plataforma mais ampla de inteligência operacional.
-
-Possíveis etapas futuras:
-
-```text
-MVP atual
-   │
-   ├── Conciliação
-   ├── Identificação de divergências
-   └── Testes automatizados
-        │
-        ▼
-Data Quality
-        │
-        ▼
-Persistência e histórico
-        │
-        ▼
-Analytics e indicadores
-        │
-        ▼
-Observabilidade e alertas
-        │
-        ▼
-Inteligência Artificial
-        │
-        ├── Análise de divergências
-        ├── Explicação de ocorrências
-        ├── Perguntas em linguagem natural
-        └── Recomendações
-```
-
-A implementação dessas etapas dependerá da evolução do produto e das necessidades identificadas ao longo do desenvolvimento.
-
-## Objetivo técnico
-
-Além da construção do produto, o projeto serve como laboratório para aplicar conceitos de engenharia de software e dados em um problema orientado ao negócio.
-
-Entre os objetivos estão:
-
-* modelar regras de negócio de forma testável;
-* trabalhar com dados estruturados;
-* separar lógica de negócio e interface;
-* tratar valores financeiros com precisão;
-* criar testes automatizados;
-* construir uma aplicação Python executável por CLI;
-* evoluir progressivamente a solução para uma arquitetura de dados mais completa.
-
-## Status
-
-**MVP funcional em desenvolvimento.**
-
-A implementação atual está concentrada na conciliação de vendas e recebimentos a partir de arquivos CSV. Novas capacidades serão incorporadas de forma incremental conforme a evolução do produto.
-
----
-
-**Pengyn Intelligence**
-
-*Encontre o que não fecha, entenda o que está acontecendo e descubra onde melhorar.*
+A visão de produto em `docs/product/vision.md` descreve possibilidades futuras e não deve ser interpretada como funcionalidades já entregues.

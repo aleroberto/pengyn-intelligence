@@ -10,9 +10,9 @@ from pengyn_intelligence.reconcile import UnreadableCsvError, format_summary, re
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pengyn_intelligence")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    reconcile_parser = subparsers.add_parser("reconcile")
-    reconcile_parser.add_argument("vendas")
-    reconcile_parser.add_argument("recebimentos")
+    reconcile_parser = subparsers.add_parser("reconcile", help="Concilia vendas e recebimentos.")
+    reconcile_parser.add_argument("vendas", help="Caminho do CSV de vendas.")
+    reconcile_parser.add_argument("recebimentos", help="Caminho do CSV de recebimentos.")
     return parser
 
 
@@ -21,12 +21,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     sales_path = Path(args.vendas)
     receipts_path = Path(args.recebimentos)
-    if not sales_path.is_file() or not receipts_path.is_file():
-        return 2
+
     try:
         summary = reconcile(sales_path, receipts_path)
-    except UnreadableCsvError:
+    except UnreadableCsvError as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
         return 2
+
     print(format_summary(summary))
     return 0
 
