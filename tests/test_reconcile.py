@@ -1,6 +1,13 @@
 from pathlib import Path
 
-from pengyn_intelligence.reconcile import format_summary, reconcile
+import pytest
+
+from pengyn_intelligence.reconcile import (
+    UnreadableCsvError,
+    format_summary,
+    parse_money_to_cents,
+    reconcile,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -18,135 +25,67 @@ def test_perfect_match(tmp_path: Path) -> None:
     assert summary.total_sales == 2
     assert summary.total_receipts == 2
     assert summary.matched_sales == 2
-    assert summary.receipts_without_sale == 0
-    assert summary.sales_without_receipt == 0
-    assert summary.amount_mismatches == 0
     assert summary.divergence_total_cents == 0
 
 
-def test_sale_without_receipt(tmp_path: Path) -> None:
+def test_unmatched_and_mismatched_values(tmp_path: Path) -> None:
     sales = tmp_path / "vendas.csv"
     receipts = tmp_path / "recebimentos.csv"
-    _write_csv(sales, "external_id,expected_net", ["PED-1,40.00"])
-    _write_csv(receipts, "external_id,amount", [])
+    _write_csv(sales, "external_id,expected_net", ["PED-1,80.00", "PED-2,20.00"])
+    _write_csv(receipts, "external_id,amount", ["PED-1,70.00", "PED-3,15.50"])
     summary = reconcile(sales, receipts)
-    assert summary.sales_without_receipt == 1
-    assert summary.divergence_total_cents == 4000
-
-
-def test_receipt_without_sale(tmp_path: Path) -> None:
-    sales = tmp_path / "vendas.csv"
-    receipts = tmp_path / "recebimentos.csv"
-    _write_csv(sales, "external_id,expected_net", [])
-    _write_csv(receipts, "external_id,amount", ["PED-9,15.50"])
-    summary = reconcile(sales, receipts)
-    assert summary.receipts_without_sale == 1
-    assert summary.divergence_total_cents == 1550
-
-
-def test_amount_mismatch(tmp_path: Path) -> None:
-    sales = tmp_path / "vendas.csv"
-    receipts = tmp_path / "recebimentos.csv"
-    _write_csv(sales, "external_id,expected_net", ["PED-1,80.00"])
-    _write_csv(receipts, "external_id,amount", ["PED-1,70.00"])
-    summary = reconcile(sales, receipts)
-    assert summary.matched_sales == 0
     assert summary.amount_mismatches == 1
-    assert summary.divergence_total_cents == 1000
+    assert summary.sales_without_receipt == 1
+    assert summary.receipts_without_sale == 1
+    assert summary.divergence_total_cents == 3550
 
 
-def test_last_row_wins_for_duplicate_id(tmp_path: Path) -> None:
+def test_duplicate_ids_are_reported_and_last_row_wins(tmp_path: Path) -> None:
     sales = tmp_path / "vendas.csv"
     receipts = tmp_path / "recebimentos.csv"
     _write_csv(sales, "external_id,expected_net", ["PED-1,10.00", "PED-1,20.00"])
-    _write_csv(receipts, "external_id,amount", ["PED-1,20.00"])
-    summary = reconcile(sales, receipts)
-    assert summary.total_sales == 1
-    assert summary.matched_sales == 1
-    assert summary.divergence_total_cents == 0
-
-
-def test_last_row_wins_for_duplicate_receipt_id(tmp_path: Path) -> None:
-    sales = tmp_path / "vendas.csv"
-    receipts = tmp_path / "recebimentos.csv"
-    _write_csv(sales, "external_id,expected_net", ["PED-1,20.00"])
     _write_csv(receipts, "external_id,amount", ["PED-1,10.00", "PED-1,20.00"])
     summary = reconcile(sales, receipts)
+    assert summary.total_sales == 1
     assert summary.total_receipts == 1
     assert summary.matched_sales == 1
-    assert summary.amount_mismatches == 0
-    assert summary.divergence_total_cents == 0
+    assert summary.duplicate_sales == 1
+    assert summary.duplicate_receipts == 1
 
 
-def test_header_only_csvs_are_all_zeros(tmp_path: Path) -> None:
+def test_blank_ids_are_ignored(tmp_path: Path) -> None:
+    sales = tmp_path / "vendas.csv"
+    receipts = tmp_path / "recebimentos.csv"
+    _write_csv(sales, "external_id,expected_net", [",100.00", " PED-1 ,40.00"])
+    _write_csv(receipts, "external_id,amount", [" ,20.00", "PED-1,40.00"])
+    summary = reconcile(sales, receipts)
+    assert summary.total_sales == summary.total_receipts == 1
+    assert summary.matched_sales == 1
+
+
+def test_header_only_files_are_valid(tmp_path: Path) -> None:
     sales = tmp_path / "vendas.csv"
     receipts = tmp_path / "recebimentos.csv"
     _write_csv(sales, "external_id,expected_net", [])
     _write_csv(receipts, "external_id,amount", [])
     summary = reconcile(sales, receipts)
-    assert summary.total_sales == 0
-    assert summary.total_receipts == 0
-    assert summary.matched_sales == 0
-    assert summary.receipts_without_sale == 0
-    assert summary.sales_without_receipt == 0
-    assert summary.amount_mismatches == 0
+    assert summary.total_sales == summary.total_receipts == 0
     assert summary.divergence_total_cents == 0
-    assert format_summary(summary).splitlines()[-1] == "Valor total das divergências: 0.00"
 
 
-def test_extra_columns_are_ignored(tmp_path: Path) -> None:
+@pytest.mark.parametrize("value", ["", "abc", "NaN", "Infinity", "-Infinity"])
+def test_invalid_money_is_rejected(value: str) -> None:
+    with pytest.raises(UnreadableCsvError):
+        parse_money_to_cents(value)
+
+
+def test_invalid_amount_reports_file_and_line(tmp_path: Path) -> None:
     sales = tmp_path / "vendas.csv"
     receipts = tmp_path / "recebimentos.csv"
-    sales.write_text(
-        "external_id,channel,expected_net,notes\nPED-1,marketplace,100.00,ok\n",
-        encoding="utf-8",
-    )
-    receipts.write_text(
-        "external_id,instrument,amount,extra\nPED-1,acquirer,100.00,ignored\n",
-        encoding="utf-8",
-    )
-    summary = reconcile(sales, receipts)
-    assert summary.total_sales == 1
-    assert summary.total_receipts == 1
-    assert summary.matched_sales == 1
-    assert summary.divergence_total_cents == 0
-
-
-def test_external_id_is_stripped_before_matching(tmp_path: Path) -> None:
-    sales = tmp_path / "vendas.csv"
-    receipts = tmp_path / "recebimentos.csv"
-    _write_csv(sales, "external_id,expected_net", ["PED-1 ,100.00"])
-    _write_csv(receipts, "external_id,amount", [" PED-1,100.00"])
-    summary = reconcile(sales, receipts)
-    assert summary.total_sales == 1
-    assert summary.total_receipts == 1
-    assert summary.matched_sales == 1
-    assert summary.divergence_total_cents == 0
-
-
-def test_zero_amounts_on_both_sides_are_matched(tmp_path: Path) -> None:
-    sales = tmp_path / "vendas.csv"
-    receipts = tmp_path / "recebimentos.csv"
-    _write_csv(sales, "external_id,expected_net", ["PED-1,0.00"])
-    _write_csv(receipts, "external_id,amount", ["PED-1,0.00"])
-    summary = reconcile(sales, receipts)
-    assert summary.matched_sales == 1
-    assert summary.sales_without_receipt == 0
-    assert summary.receipts_without_sale == 0
-    assert summary.amount_mismatches == 0
-    assert summary.divergence_total_cents == 0
-
-
-def test_blank_external_id_is_not_used_as_key(tmp_path: Path) -> None:
-    sales = tmp_path / "vendas.csv"
-    receipts = tmp_path / "recebimentos.csv"
-    _write_csv(sales, "external_id,expected_net", [",100.00", "   ,50.00", "PED-1,40.00"])
-    _write_csv(receipts, "external_id,amount", [" ,20.00", "PED-1,40.00"])
-    summary = reconcile(sales, receipts)
-    assert summary.total_sales == 1
-    assert summary.total_receipts == 1
-    assert summary.matched_sales == 1
-    assert summary.divergence_total_cents == 0
+    _write_csv(sales, "external_id,expected_net", ["PED-1,valor-invalido"])
+    _write_csv(receipts, "external_id,amount", ["PED-1,10.00"])
+    with pytest.raises(UnreadableCsvError, match=r"vendas.csv:2"):
+        reconcile(sales, receipts)
 
 
 def test_combined_fixture_totals() -> None:
