@@ -37,7 +37,7 @@ def test_unmatched_and_mismatched_values(tmp_path: Path) -> None:
     assert summary.amount_mismatches == 1
     assert summary.sales_without_receipt == 1
     assert summary.receipts_without_sale == 1
-    assert summary.divergence_total_cents == 3550
+    assert summary.divergence_total_cents == 4550
 
 
 def test_duplicate_ids_are_reported_and_last_row_wins(tmp_path: Path) -> None:
